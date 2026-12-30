@@ -1,0 +1,167 @@
+// Automatic tests for @crm-kraft/n8n-nodes-close.
+// Run: npm test  (builds first, then node --test "test/*.test.cjs")
+// No network and no Close account are used: the Close API call is replaced by a recorder.
+'use strict';
+
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const path = require('node:path');
+
+const root = path.join(__dirname, '..');
+const generic = require(path.join(root, 'dist/nodes/Close/GenericFunctions.js'));
+const { Close } = require(path.join(root, 'dist/nodes/Close/Close.node.js'));
+const { CloseTrigger } = require(path.join(root, 'dist/nodes/CloseTrigger/CloseTrigger.node.js'));
+const pkg = require(path.join(root, 'package.json'));
+
+function findParam(props, name, resource, operation) {
+	return props.find((p) => {
+		if (p.name !== name) return false;
+		const show = (p.displayOptions && p.displayOptions.show) || {};
+		if (resource && !(show.resource || []).includes(resource)) return false;
+		if (operation && !(show.operation || []).includes(operation)) return false;
+		return true;
+	});
+}
+
+function optionNames(collectionParam) {
+	return (collectionParam.options || []).map((o) => o.name);
+}
+
+// Minimal fake of n8n's IExecuteFunctions.
+function fakeContext(params, calls) {
+	return {
+		getInputData: () => [{ json: {} }],
+		getNodeParameter: (name, _i, fallback) => (name in params ? params[name] : fallback),
+		getNode: () => ({ name: 'Close', type: 'close' }),
+		continueOnFail: () => false,
+		helpers: {
+			returnJsonArray: (data) => (Array.isArray(data) ? data.map((d) => ({ json: d })) : [{ json: data }]),
+			constructExecutionMetaData: (data) => data,
+		},
+	};
+}
+
+async function runWithRecorder(params) {
+	const calls = [];
+	const original = generic.closeApiRequest;
+	generic.closeApiRequest = async function (method, endpoint, body, qs) {
+		calls.push({ method, endpoint, body: JSON.parse(JSON.stringify(body || {})), qs });
+		return { id: 'lead_test', ok: true };
+	};
+	try {
+		const node = new Close();
+		await node.execute.call(fakeContext(params, calls));
+	} finally {
+		generic.closeApiRequest = original;
+	}
+	return calls;
+}
+
+test('package metadata: name, version and node entry points exist', () => {
+	assert.equal(pkg.name, '@crm-kraft/n8n-nodes-close');
+	assert.match(pkg.version, /^\d+\.\d+\.\d+(-[0-9A-Za-z.-]+)?$/);
+	for (const rel of pkg.n8n.nodes) assert.ok(fs.existsSync(path.join(root, rel)), rel + ' missing');
+	for (const rel of pkg.n8n.credentials) assert.ok(fs.existsSync(path.join(root, rel)), rel + ' missing');
+});
+
+test('nodes load and expose their descriptions', () => {
+	const close = new Close();
+	const trigger = new CloseTrigger();
+	assert.equal(close.description.name, 'close');
+	assert.ok(Array.isArray(close.description.properties) && close.description.properties.length > 50);
+	assert.equal(trigger.description.name, 'closeTrigger');
+});
+
+test('lead resource offers the core operations', () => {
+	const props = new Close().description.properties;
+	const op = findParam(props, 'operation', 'lead');
+	const values = op.options.map((o) => o.value);
+	for (const v of ['create', 'update', 'get', 'getAll', 'delete', 'merge', 'search']) {
+		assert.ok(values.includes(v), 'lead operation missing: ' + v);
+	}
+});
+
+// Slack list "N8N Bugs & Suggestion", record "Fix Update Lead Module":
+// Update Lead must NOT offer contact email / contact name / contact phone,
+// and MUST offer Address (label, line 1, line 2, city, state, ZIP, country) and the lead Display Name.
+test('Update Lead: contact email, name and phone are not offered', () => {
+	const props = new Close().description.properties;
+	const upd = findParam(props, 'additionalFields', 'lead', 'update');
+	assert.ok(upd, 'Update Lead additional fields missing');
+	const names = optionNames(upd);
+	for (const n of ['contact_email', 'contact_name', 'contact_phone']) {
+		assert.ok(!names.includes(n), 'Update Lead still offers ' + n);
+	}
+});
+
+test('Update Lead: Address and Display Name are offered', () => {
+	const props = new Close().description.properties;
+	const upd = findParam(props, 'additionalFields', 'lead', 'update');
+	const names = optionNames(upd);
+	assert.ok(names.includes('addresses'), 'Address missing on Update Lead');
+	assert.ok(names.includes('display_name'), 'Display Name missing on Update Lead');
+	const addr = upd.options.find((o) => o.name === 'addresses');
+	const values = addr.options[0].values.map((v) => v.name);
+	for (const f of ['label', 'address_1', 'address_2', 'city', 'state', 'zipcode', 'country']) {
+		assert.ok(values.includes(f), 'address field missing: ' + f);
+	}
+});
+
+test('Create Lead: contact email, name and phone stay available', () => {
+	const props = new Close().description.properties;
+	const cre = findParam(props, 'additionalFields', 'lead', 'create');
+	assert.ok(cre, 'Create Lead additional fields missing');
+	const names = optionNames(cre);
+	for (const n of ['contact_email', 'contact_name', 'contact_phone']) {
+		assert.ok(names.includes(n), 'Create Lead lost ' + n);
+	}
+});
+
+test('Update Lead request: sends name and addresses, never contact fields', async () => {
+	const calls = await runWithRecorder({
+		resource: 'lead',
+		operation: 'update',
+		leadId: 'lead_123',
+		additionalFields: {
+			display_name: 'Acme GmbH',
+			contact_email: 'old@example.com',
+			contact_name: 'Old Contact',
+			contact_phone: '+49000',
+			addresses: {
+				addressValues: [
+					{ label: 'business', address_1: 'Main 1', address_2: '', city: 'Berlin', state: '', zipcode: '10115', country: 'DE' },
+				],
+			},
+		},
+		customFields: { mappingMode: 'defineBelow', value: null },
+	});
+	assert.equal(calls.length, 1);
+	assert.equal(calls[0].method, 'PUT');
+	assert.equal(calls[0].endpoint, '/lead/lead_123/');
+	const body = calls[0].body;
+	assert.equal(body.name, 'Acme GmbH');
+	assert.deepEqual(body.addresses, [
+		{ label: 'business', address_1: 'Main 1', city: 'Berlin', zipcode: '10115', country: 'DE' },
+	]);
+	for (const k of ['contacts', 'contact_email', 'contact_name', 'contact_phone']) {
+		assert.ok(!(k in body), 'Update Lead sent ' + k);
+	}
+});
+
+test('Create Lead request: keeps inline contact creation', async () => {
+	const calls = await runWithRecorder({
+		resource: 'lead',
+		operation: 'create',
+		companyName: 'Acme GmbH',
+		additionalFields: { contact_name: 'Jane Doe', contact_email: 'jane@example.com', contact_phone: '+49111' },
+		customFields: { mappingMode: 'defineBelow', value: null },
+	});
+	assert.equal(calls.length, 1);
+	assert.equal(calls[0].method, 'POST');
+	assert.equal(calls[0].endpoint, '/lead/');
+	assert.equal(calls[0].body.name, 'Acme GmbH');
+	assert.deepEqual(calls[0].body.contacts, [
+		{ name: 'Jane Doe', emails: [{ email: 'jane@example.com', type: 'office' }], phones: [{ phone: '+49111', type: 'office' }] },
+	]);
+});
