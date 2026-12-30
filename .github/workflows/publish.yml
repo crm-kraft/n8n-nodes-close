@@ -41,6 +41,12 @@ jobs:
             echo "Tag $GITHUB_REF_NAME does not match package.json version $PKG"
             exit 1
           fi
+          case "$TAG" in
+            *-*)
+              echo "Prerelease tags are not published. Use a normal version tag vX.Y.Z."
+              exit 1
+              ;;
+          esac
 
   publish:
     needs: checks
@@ -63,17 +69,7 @@ jobs:
       - name: Build
         run: npm run build
 
-      - name: Decide npm dist-tag (prerelease -> next, release -> latest)
-        id: dist
-        run: |
-          VERSION="${GITHUB_REF_NAME#v}"
-          if [[ "$VERSION" == *-* ]]; then
-            echo "tag=next" >> "$GITHUB_OUTPUT"
-          else
-            echo "tag=latest" >> "$GITHUB_OUTPUT"
-          fi
-
       - name: Publish to npm with provenance
-        run: npx --yes npm@11.19.1 publish --provenance --access public --tag "${{ steps.dist.outputs.tag }}"
+        run: npx --yes npm@11.19.1 publish --provenance --access public
         env:
           RELEASE_MODE: 'true'
