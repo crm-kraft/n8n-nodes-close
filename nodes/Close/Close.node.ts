@@ -1610,6 +1610,35 @@ export class Close implements INodeType {
 						default: '',
 						description: 'When the activity occurred (defaults to now)',
 					},
+					{
+						displayName: 'Created by User Name or ID',
+						name: 'created_by',
+						type: 'options',
+						default: '',
+						description: 'The user shown as the creator and owner of the activity (defaults to the connected user). Choose from the list, or specify an ID using an <a href="https://docs.n8n.io/code/expressions/">expression</a>.',
+						typeOptions: { loadOptionsMethod: 'getUsers' },
+						displayOptions: { show: { '/operation': ['create'] } },
+					},
+					{
+						displayName: 'Pinned',
+						name: 'pinned',
+						type: 'boolean',
+						default: false,
+						description: 'Whether to pin the activity on the lead',
+						displayOptions: { show: { '/operation': ['create'] } },
+					},
+					{
+						displayName: 'Status',
+						name: 'status',
+						type: 'options',
+						default: 'published',
+						description: 'Whether to publish the activity or only save it as a draft. A draft does not need its required custom fields yet.',
+						options: [
+							{ name: 'Draft', value: 'draft' },
+							{ name: 'Published', value: 'published' },
+						],
+						displayOptions: { show: { '/operation': ['create'] } },
+					},
 				],
 			},
 				{
@@ -3175,6 +3204,13 @@ export class Close implements INodeType {
 							lead_id: leadId,
 							custom_activity_type_id: activityTypeId,
 						};
+						if (additionalFields.created_by) {
+							// created_by is the creator; user_id is the user the activity belongs to.
+							body.created_by = additionalFields.created_by;
+							body.user_id = additionalFields.created_by;
+						}
+						if (additionalFields.status) body.status = additionalFields.status;
+						if (additionalFields.pinned !== undefined) body.pinned = additionalFields.pinned;
 						const cfMapper = this.getNodeParameter('customFields', i, { mappingMode: 'defineBelow', value: {} }) as IDataObject;
 						const cfValue = (cfMapper?.value ?? {}) as IDataObject;
 						for (const [k, v] of Object.entries(cfValue)) {

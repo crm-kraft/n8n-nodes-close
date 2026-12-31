@@ -205,3 +205,49 @@ test('Close Trigger: no event name starts with "On", and the published event kee
 	assert.equal(published.name, 'Custom Activity Instance Published');
 	assert.equal(event.options.length, 47);
 });
+
+// Record "Create Custom Activity Instance: Created by User, status and pinned options".
+const createActivity = (additionalFields) =>
+	runWithRecorder({
+		resource: 'customActivity',
+		operation: 'create',
+		customActivityLeadId: 'lead_1',
+		activityTypeId: 'actitype_1',
+		additionalFields,
+		customFields: { mappingMode: 'defineBelow', value: { cf_1: 'Yes' } },
+	});
+
+test('Create Custom Activity: offers creator, pinned and status, on create only', () => {
+	const fields = findParam(new Close().description.properties, 'additionalFields', 'customActivity', 'create');
+	for (const name of ['created_by', 'pinned', 'status']) {
+		const option = fields.options.find((o) => o.name === name);
+		assert.ok(option, name + ' missing');
+		assert.deepEqual(option.displayOptions.show['/operation'], ['create']);
+	}
+	const status = fields.options.find((o) => o.name === 'status');
+	assert.deepEqual(status.options.map((o) => o.value), ['draft', 'published']);
+});
+
+test('Create Custom Activity request: sends creator, draft status and pinned', async () => {
+	const calls = await createActivity({
+		activity_at: '2026-12-31T10:00:00Z', created_by: 'user_2', pinned: true, status: 'draft',
+	});
+	assert.equal(calls.length, 1);
+	assert.equal(calls[0].method, 'POST');
+	assert.equal(calls[0].endpoint, '/activity/custom/');
+	assert.deepEqual(calls[0].body, {
+		activity_at: '2026-12-31T10:00:00Z',
+		lead_id: 'lead_1',
+		custom_activity_type_id: 'actitype_1',
+		created_by: 'user_2',
+		user_id: 'user_2',
+		status: 'draft',
+		pinned: true,
+		'custom.cf_1': 'Yes',
+	});
+});
+
+test('Create Custom Activity request: existing workflows send nothing new', async () => {
+	const [call] = await createActivity({ activity_at: '2026-12-31T10:00:00Z' });
+	assert.deepEqual(Object.keys(call.body).sort(), ['activity_at', 'custom.cf_1', 'custom_activity_type_id', 'lead_id']);
+});
