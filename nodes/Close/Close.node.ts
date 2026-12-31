@@ -83,6 +83,34 @@ function filterSharedFields(sharedFields: IDataObject[], objectType: string, act
 	});
 }
 
+// ─── Helper: match opportunities by custom field and value (undefined if there is nothing to match) ───
+function createOpportunityMatcher(
+	conditions: IDataObject[],
+	valueMin: unknown,
+	valueMax: unknown,
+): ((opportunity: IDataObject) => boolean) | undefined {
+	const isSet = (v: unknown) => v !== undefined && v !== null && v !== '';
+	const hasMin = isSet(valueMin);
+	const hasMax = isSet(valueMax);
+	if (conditions.length === 0 && !hasMin && !hasMax) return undefined;
+
+	return (opportunity) => {
+		if (hasMin || hasMax) {
+			const value = opportunity.value;
+			if (typeof value !== 'number') return false;
+			if (hasMin && value < Number(valueMin)) return false;
+			if (hasMax && value > Number(valueMax)) return false;
+		}
+		return conditions.every((condition) => {
+			const expected = String(condition.value ?? '');
+			const actual = opportunity[`custom.${condition.fieldId as string}`];
+			// Fields that accept multiple values arrive as a list.
+			if (Array.isArray(actual)) return actual.some((entry) => String(entry) === expected);
+			return String(actual ?? '') === expected;
+		});
+	};
+}
+
 function parseSmartViewQuery(value: unknown, context: IExecuteFunctions, itemIndex: number): IDataObject {
 	if (typeof value === 'object' && value !== null && !Array.isArray(value)) {
 		return value as IDataObject;
@@ -660,6 +688,20 @@ export class Close implements INodeType {
 						description: 'Return only opportunities belonging to this lead',
 					},
 					{
+						displayName: 'Maximum Value (in Cents)',
+						name: 'value_max',
+						type: 'number',
+						default: 0,
+						description: 'Return only opportunities worth this much or less, e.g. 100000 for 1,000.00. Opportunities without a value are left out.',
+					},
+					{
+						displayName: 'Minimum Value (in Cents)',
+						name: 'value_min',
+						type: 'number',
+						default: 0,
+						description: 'Return only opportunities worth this much or more, e.g. 100000 for 1,000.00. Opportunities without a value are left out.',
+					},
+					{
 						displayName: 'Status Type',
 						name: 'status_type',
 						type: 'multiOptions',
@@ -678,6 +720,40 @@ export class Close implements INodeType {
 						default: '',
 						description: 'Return only opportunities assigned to this user. Choose from the list, or specify an ID using an <a href="https://docs.n8n.io/code/expressions/">expression</a>.',
 						typeOptions: { loadOptionsMethod: 'getUsers' },
+					},
+				],
+			},
+
+			{
+				displayName: 'Custom Field Filters',
+				name: 'customFieldFilters',
+				type: 'fixedCollection',
+				typeOptions: { multipleValues: true },
+				placeholder: 'Add Custom Field Filter',
+				default: {},
+				description: 'Return only opportunities whose custom fields match all of these values',
+				displayOptions: { show: { resource: ['opportunity'], operation: ['getAll'] } },
+				options: [
+					{
+						name: 'conditions',
+						displayName: 'Condition',
+						values: [
+							{
+								displayName: 'Field Name or ID',
+								name: 'fieldId',
+								type: 'options',
+								typeOptions: { loadOptionsMethod: 'getOpportunityFieldsForFilter' },
+								description: 'The custom field to filter by. Choose from the list, or specify an ID using an <a href="https://docs.n8n.io/code/expressions/">expression</a>.',
+								default: '',
+							},
+							{
+								displayName: 'Value',
+								name: 'value',
+								type: 'string',
+								default: '',
+								description: 'The value the custom field must equal (case-sensitive). For choice fields use the exact option label.',
+							},
+						],
 					},
 				],
 			},
@@ -2369,6 +2445,17 @@ export class Close implements INodeType {
 						value: field.id as string,
 					}));
 				},
+				async getOpportunityFieldsForFilter(this: ILoadOptionsFunctions): Promise<INodePropertyOptions[]> {
+					const [oppResp, sharedResp] = await Promise.all([
+						closeApiRequest.call(this, 'GET', '/custom_field/opportunity/'),
+						closeApiRequest.call(this, 'GET', '/custom_field/shared/'),
+					]);
+					const fields = [
+						...((oppResp.data || []) as IDataObject[]),
+						...filterSharedFields(sharedResp.data || [], 'opportunity'),
+					];
+					return fields.map((field) => ({ name: field.name as string, value: field.id as string }));
+				},
 				async getCustomActivityFieldsForFilter(this: ILoadOptionsFunctions): Promise<INodePropertyOptions[]> {
 					// Read the selected activity type from the Filters collection.
 					let activityTypeId: string | undefined;
@@ -2741,8 +2828,26 @@ export class Close implements INodeType {
 					if (oppFilters.lead_id) qs.lead_id = oppFilters.lead_id;
 					// User ID can be passed server-side
 					if (oppFilters.user_id) qs.user_id = oppFilters.user_id;
+					const cfFilters = this.getNodeParameter('customFieldFilters', i, {}) as IDataObject;
+					const cfConditions = ((cfFilters?.conditions as IDataObject[]) || []).filter((c) => c.fieldId);
+					const { value_min: valueMin, value_max: valueMax } = oppFilters;
+					const matchesFilters = createOpportunityMatcher(cfConditions, valueMin, valueMax);
+					const statusTypes = (oppFilters.status_type as string[]) || [];
 					let opps: IDataObject[];
-					if (returnAll) {
+					if (matchesFilters) {
+						// Close cannot filter this list by custom field or value, so read page by page
+						// until enough opportunities match. The limit counts matches, not opportunities read.
+						if (statusTypes.length > 0) qs.status_type__in = statusTypes.join(',');
+						const limit = returnAll ? Infinity : (this.getNodeParameter('limit', i) as number);
+						const pageSize = 100;
+						opps = [];
+						for (let skip = 0; opps.length < limit; skip += pageSize) {
+							const res = await closeApiRequest.call(this, 'GET', '/opportunity/', {}, { ...qs, _skip: skip, _limit: pageSize });
+							opps.push(...((res.data || []) as IDataObject[]).filter(matchesFilters));
+							if (!res.has_more) break;
+						}
+						if (opps.length > limit) opps = opps.slice(0, limit);
+					} else if (returnAll) {
 						opps = await closeApiRequestAllItems.call(this, 'GET', '/opportunity/', {}, qs);
 					} else {
 						const limit = this.getNodeParameter('limit', i) as number;
@@ -2750,8 +2855,7 @@ export class Close implements INodeType {
 						opps = (res.data || []) as IDataObject[];
 					}
 					// Status type filter — client-side (requires fetching statuses to resolve type)
-					const statusTypes = (oppFilters.status_type as string[]) || [];
-					if (statusTypes.length > 0) {
+					if (statusTypes.length > 0 && !matchesFilters) {
 						// Fetch all opportunity statuses to map id -> type
 						const statusRes = await closeApiRequest.call(this, 'GET', '/status/opportunity/');
 						const statusMap: Record<string, string> = {};

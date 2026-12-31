@@ -251,3 +251,69 @@ test('Create Custom Activity request: existing workflows send nothing new', asyn
 	const [call] = await createActivity({ activity_at: '2026-12-31T10:00:00Z' });
 	assert.deepEqual(Object.keys(call.body).sort(), ['activity_at', 'custom.cf_1', 'custom_activity_type_id', 'lead_id']);
 });
+
+// Record "Get Many Opportunity": filter by opportunity custom fields and value.
+async function getOpportunities(params, opportunities) {
+	const queries = [];
+	const original = generic.closeApiRequest;
+	generic.closeApiRequest = async (_method, endpoint, _body, qs) => {
+		assert.equal(endpoint, '/opportunity/');
+		queries.push(qs);
+		const skip = qs._skip || 0;
+		return {
+			data: opportunities.slice(skip, skip + qs._limit),
+			has_more: skip + qs._limit < opportunities.length,
+		};
+	};
+	try {
+		const context = fakeContext({ resource: 'opportunity', operation: 'getAll', returnAll: false, limit: 50, ...params });
+		const [items] = await new Close().execute.call(context);
+		return { queries, ids: items.map((item) => item.json.id) };
+	} finally {
+		generic.closeApiRequest = original;
+	}
+}
+
+const byField = (fieldId, value) => ({ customFieldFilters: { conditions: [{ fieldId, value }] } });
+
+test('Get Many Opportunities: offers custom field and value filters', () => {
+	const props = new Close().description.properties;
+	assert.ok(findParam(props, 'customFieldFilters', 'opportunity', 'getAll'));
+	const names = optionNames(findParam(props, 'opportunityFilters', 'opportunity', 'getAll'));
+	assert.deepEqual(names, ['lead_id', 'value_max', 'value_min', 'status_type', 'user_id']);
+});
+
+test('Get Many Opportunities: matches custom fields and the value range together', async () => {
+	const opportunities = [
+		{ id: 'a', value: 500, 'custom.cf_1': 'Gold' },
+		{ id: 'b', value: 100, 'custom.cf_1': 'Gold' },
+		{ id: 'c', value: 900, 'custom.cf_1': ['Silver', 'Gold'] },
+		{ id: 'd', value: 500, 'custom.cf_1': 'Silver' },
+		{ id: 'e', value: null, 'custom.cf_1': 'Gold' },
+		{ id: 'f', value: 901, 'custom.cf_1': 'Gold' },
+	];
+	const range = { opportunityFilters: { value_min: 500, value_max: 900 } };
+	assert.deepEqual((await getOpportunities({ ...byField('cf_1', 'Gold'), ...range }, opportunities)).ids, ['a', 'c']);
+	assert.deepEqual((await getOpportunities(byField('cf_1', 'Gold'), opportunities)).ids, ['a', 'b', 'c', 'e', 'f']);
+	assert.deepEqual((await getOpportunities({ opportunityFilters: { value_max: 100 } }, opportunities)).ids, ['b']);
+});
+
+test('Get Many Opportunities: keeps reading pages until the limit is filled with matches', async () => {
+	const opportunities = Array.from({ length: 450 }, (_, n) => ({ id: n, value: 1, 'custom.cf_n': n % 100 === 99 ? 7 : 0 }));
+	const limited = await getOpportunities(
+		{ ...byField('cf_n', '7'), limit: 2, opportunityFilters: { lead_id: 'lead_1', status_type: ['active', 'won'] } },
+		opportunities,
+	);
+	assert.deepEqual(limited.ids, [99, 199]);
+	assert.deepEqual(limited.queries, [0, 100].map((_skip) => ({
+		lead_id: 'lead_1', status_type__in: 'active,won', _skip, _limit: 100,
+	})));
+	const all = await getOpportunities({ ...byField('cf_n', '7'), returnAll: true }, opportunities);
+	assert.deepEqual(all.ids, [99, 199, 299, 399]);
+});
+
+test('Get Many Opportunities: without the new filters the request is unchanged', async () => {
+	const result = await getOpportunities({ opportunityFilters: { user_id: 'user_1' } }, [{ id: 'a' }]);
+	assert.deepEqual(result.queries, [{ user_id: 'user_1', _limit: 50 }]);
+	assert.deepEqual(result.ids, ['a']);
+});
