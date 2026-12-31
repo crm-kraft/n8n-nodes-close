@@ -196,3 +196,12 @@ test('Close Trigger: a failed webhook delete is logged, returns false and keeps 
 	assert.equal(logged.length, 1);
 	assert.match(logged[0], /whsub_1.*Close is down/);
 });
+
+// Record "On on custom activity instance published": n8n puts "On" in front of every event name.
+test('Close Trigger: no event name starts with "On", and the published event keeps its value', () => {
+	const event = findParam(new CloseTrigger().description.properties, 'event');
+	for (const option of event.options) assert.doesNotMatch(option.name, /^on\b/i);
+	const published = event.options.find((o) => o.value === 'custom_activity_published');
+	assert.equal(published.name, 'Custom Activity Instance Published');
+	assert.equal(event.options.length, 47);
+});

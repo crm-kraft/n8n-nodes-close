@@ -91,14 +91,14 @@ Starts a workflow automatically when a selected event occurs in Close CRM. The n
 | **SMS** | Created, Updated, Deleted, Sent |
 | **Meeting** | Created, Updated, Deleted, Scheduled, Started, Completed, Canceled |
 | **Custom Activity** | Updated, Deleted |
-| **On Custom Activity Published** ⭐ | Fires when a custom activity is published (created as published or status changed to published) |
+| **Custom Activity Instance Published** ⭐ | Fires when a custom activity is published (created as published or status changed to published) |
 | **Lead Status Changed** | — |
 | **Opportunity Status Changed** | — |
 | **Form Submission Created** | — |
 | **Workflow Subscription** | Created, Updated, Deleted |
 | **Email Unsubscribed / Resubscribed** | — |
 
-#### On Custom Activity Published ⭐
+#### Custom Activity Instance Published ⭐
 
 This trigger uses Close CRM's server-side `extra_filter` to fire **only** when a custom activity is genuinely published — either created directly as published, or when a draft activity's status changes to published. It requires you to select a specific **Custom Activity Type** and registers two webhook events in a single subscription:
 
