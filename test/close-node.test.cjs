@@ -317,3 +317,27 @@ test('Get Many Opportunities: without the new filters the request is unchanged',
 	assert.deepEqual(result.queries, [{ user_id: 'user_1', _limit: 50 }]);
 	assert.deepEqual(result.ids, ['a']);
 });
+
+// Record "Opportunity modules - contact_id": optional contact on create, update and upsert.
+test('Opportunity: Contact ID is offered and sent on create, update and create-or-update', async () => {
+	const props = new Close().description.properties;
+	const base = { resource: 'opportunity', leadId: 'lead_1', opportunityId: 'oppo_1', pipelineId: 'pipe_1' };
+	const expected = {
+		create: ['POST', '/opportunity/'],
+		update: ['PUT', '/opportunity/oppo_1/'],
+		upsert: ['POST', '/opportunity/'],
+	};
+	for (const [operation, target] of Object.entries(expected)) {
+		assert.ok(optionNames(findParam(props, 'additionalFields', 'opportunity', operation)).includes('contact_id'));
+		const calls = await runWithRecorder({ ...base, operation, additionalFields: { contact_id: 'cont_1', note: 'Hi' } });
+		const write = calls.at(-1);
+		assert.deepEqual([write.method, write.endpoint], target);
+		assert.equal(write.body.contact_id, 'cont_1');
+		assert.equal(write.body.note, 'Hi');
+
+		// An empty value, e.g. from an expression, is left out.
+		const empty = (await runWithRecorder({ ...base, operation, additionalFields: { contact_id: '', note: 'Hi' } })).at(-1);
+		assert.ok(!('contact_id' in empty.body));
+		assert.equal(empty.body.note, 'Hi');
+	}
+});

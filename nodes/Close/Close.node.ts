@@ -609,6 +609,7 @@ export class Close implements INodeType {
 				displayOptions: { show: { resource: ['opportunity'], operation: ['create', 'update', 'upsert'] } },
 				options: [
 					{ displayName: 'Close Date', name: 'date_won', type: 'string', default: '' },
+					{ displayName: 'Contact ID', name: 'contact_id', type: 'string', default: '', description: 'The contact to assign the opportunity to. The contact must belong to the same lead.' },
 					{ displayName: 'Note', name: 'note', type: 'string', default: '' },
 					{ displayName: 'Status Name or ID', name: 'status_id', type: 'options',
 																																									description: 'Choose from the list, or specify an ID using an <a href="https://docs.n8n.io/code/expressions/">expression</a>', typeOptions: { loadOptionsMethod: 'getOpportunityStatuses' }, default: '' },
@@ -2872,6 +2873,7 @@ export class Close implements INodeType {
 					const leadId = this.getNodeParameter('leadId', i) as string;
 					const additionalFields = this.getNodeParameter('additionalFields', i) as IDataObject;
 					const body: IDataObject = { lead_id: leadId, ...additionalFields };
+					if (!body.contact_id) delete body.contact_id;
 				const cfMapper = this.getNodeParameter('customFields', i, {}) as IDataObject;
 				const cfValue = (cfMapper?.value ?? {}) as IDataObject;
 				for (const [k, v] of Object.entries(cfValue)) {
@@ -2884,6 +2886,7 @@ export class Close implements INodeType {
 					const opportunityId = this.getNodeParameter('opportunityId', i) as string;
 					const additionalFields = this.getNodeParameter('additionalFields', i) as IDataObject;
 					const updBody: IDataObject = { ...additionalFields };
+					if (!updBody.contact_id) delete updBody.contact_id;
 					const cfMapperUpd = this.getNodeParameter('customFields', i, {}) as IDataObject;
 					const cfValueUpd = (cfMapperUpd?.value ?? {}) as IDataObject;
 					for (const [fieldId, value] of Object.entries(cfValueUpd)) {
@@ -2929,6 +2932,7 @@ export class Close implements INodeType {
 						});
 
 						const upsertBody: IDataObject = { ...additionalFields };
+						if (!upsertBody.contact_id) delete upsertBody.contact_id;
 						for (const [k, v] of Object.entries(cfValueUpsert)) {
 							if (v !== null && v !== undefined && v !== '') {
 								upsertBody[`custom.${k}`] = v;
