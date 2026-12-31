@@ -341,3 +341,32 @@ test('Opportunity: Contact ID is offered and sent on create, update and create-o
 		assert.equal(empty.body.note, 'Hi');
 	}
 });
+
+// Record "Send an email module needs to retrieve all template IDs": the dropdown stopped at Close's first page.
+test('Send an Email: the template dropdown lists the templates of every page', async () => {
+	const templates = Array.from({ length: 250 }, (_, n) => ({ id: 'tmpl_' + n, name: 'Template ' + n }));
+	const load = async (available) => {
+		const skips = [];
+		const context = {
+			getNode: () => ({ name: 'Close', type: 'close' }),
+			helpers: {
+				httpRequestWithAuthentication: async (_credential, { method, url, qs = {} }) => {
+					assert.deepEqual([method, url], ['GET', 'https://api.close.com/api/v1/email_template/']);
+					const { _skip = 0, _limit = 100 } = qs;
+					skips.push(_skip);
+					return { data: available.slice(_skip, _skip + _limit), has_more: _skip + _limit < available.length };
+				},
+			},
+		};
+		return { options: await new Close().methods.loadOptions.getEmailTemplates.call(context), skips };
+	};
+
+	const many = await load(templates);
+	assert.deepEqual(many.options, templates.map(({ id, name }) => ({ name, value: id })));
+	assert.deepEqual(many.skips, [0, 100, 200]);
+
+	const few = await load(templates.slice(0, 3));
+	assert.equal(few.options.length, 3);
+	assert.deepEqual(few.skips, [0]);
+	assert.deepEqual((await load([])).options, []);
+});

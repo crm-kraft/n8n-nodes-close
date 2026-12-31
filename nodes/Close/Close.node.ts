@@ -2402,8 +2402,9 @@ export class Close implements INodeType {
 					}));
 				},
 				async getEmailTemplates(this: ILoadOptionsFunctions): Promise<INodePropertyOptions[]> {
-				const response = await closeApiRequest.call(this, 'GET', '/email_template/');
-				return (response.data || []).map((t: IDataObject) => ({
+				// Close returns at most 100 templates per page, so read every page.
+				const templates = await closeApiRequestAllItems.call(this, 'GET', '/email_template/');
+				return templates.map((t: IDataObject) => ({
 					name: t.name as string,
 					value: t.id as string,
 				}));
