@@ -165,3 +165,34 @@ test('Create Lead request: keeps inline contact creation', async () => {
 		{ name: 'Jane Doe', emails: [{ email: 'jane@example.com', type: 'office' }], phones: [{ phone: '+49111', type: 'office' }] },
 	]);
 });
+
+// n8n community-package scan: supported categories, no trigger as AI tool, no hidden webhook errors.
+test('nodes use only the supported Sales category; only the action node is an AI tool', () => {
+	const close = new Close().description;
+	const trigger = new CloseTrigger().description;
+	assert.deepEqual(close.codex.categories, ['Sales']);
+	assert.deepEqual(trigger.codex.categories, ['Sales']);
+	assert.equal(close.usableAsTool, true);
+	assert.ok(!trigger.usableAsTool);
+});
+
+test('Close Trigger: a failed webhook delete is logged, returns false and keeps the webhook ID', async () => {
+	const staticData = { webhookId: 'whsub_1' };
+	const logged = [];
+	const original = generic.closeApiRequest;
+	generic.closeApiRequest = async () => {
+		throw new Error('Close is down');
+	};
+	try {
+		const result = await new CloseTrigger().webhookMethods.default.delete.call({
+			getWorkflowStaticData: () => staticData,
+			logger: { error: (message) => logged.push(message) },
+		});
+		assert.equal(result, false);
+	} finally {
+		generic.closeApiRequest = original;
+	}
+	assert.equal(staticData.webhookId, 'whsub_1');
+	assert.equal(logged.length, 1);
+	assert.match(logged[0], /whsub_1.*Close is down/);
+});

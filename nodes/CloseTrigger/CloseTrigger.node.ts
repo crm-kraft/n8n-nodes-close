@@ -22,7 +22,7 @@ export class CloseTrigger implements INodeType {
 		subtitle: '={{$parameter["event"]}}',
 		description: 'Interact with Close CRM — manage leads, contacts, opportunities, tasks, notes, calls, emails, custom activities, pipelines, and more. Includes a full webhook trigger for real-time events.',
 		codex: {
-			categories: ['Sales', 'CRM'],
+			categories: ['Sales'],
 			alias: ['close', 'close crm', 'closecrm', 'close.com', 'crm', 'leads', 'contacts', 'opportunities', 'sales', 'webhook', 'trigger'],
 			resources: {
 				primaryDocumentation: [{ url: 'https://developer.close.com/' }],
@@ -153,7 +153,8 @@ export class CloseTrigger implements INodeType {
 				description: 'Whether to trigger on every publish or only the first initial publication event',
 			},
 		],
-		usableAsTool: true,
+		// Triggers cannot be AI tools: the n8n scan forbids true here, while the installed linter requires the key.
+		usableAsTool: undefined,
 	};
 
 	methods = {
@@ -402,7 +403,10 @@ export class CloseTrigger implements INodeType {
 				if (webhookData.webhookId) {
 					try {
 						await closeApiRequest.call(this, 'DELETE', `/webhook/${webhookData.webhookId}/`);
-					} catch {
+					} catch (error) {
+						this.logger.error(
+							`Close Trigger: could not delete webhook ${webhookData.webhookId as string}: ${(error as Error).message}`,
+						);
 						return false;
 					}
 					delete webhookData.webhookId;

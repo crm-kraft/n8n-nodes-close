@@ -112,7 +112,7 @@ export class Close implements INodeType {
 		subtitle: '={{$parameter["operation"] + ": " + $parameter["resource"]}}',
 		description: 'Interact with Close CRM — manage leads, contacts, opportunities, tasks, notes, calls, emails, custom activities, pipelines, and more (80+ operations across 19 resources)',
 		codex: {
-			categories: ['Sales', 'CRM'],
+			categories: ['Sales'],
 			alias: ['close', 'close crm', 'closecrm', 'close.com', 'crm', 'leads', 'contacts', 'opportunities', 'sales'],
 			resources: {
 				primaryDocumentation: [{ url: 'https://developer.close.com/' }],
